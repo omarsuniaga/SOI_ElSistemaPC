@@ -190,18 +190,36 @@ vi.mock('../../components/dslToolbar.js', () => ({
 
 import { renderAsistenciaView } from '../asistenciaView.js'
 
+/** Espera a que aparezca la confirmación de suplencia y pulsa la acción dada. */
+async function responderConfirmacion(container, accion) {
+  for (let i = 0; i < 50; i++) {
+    const btn = container.querySelector(`[data-accion="${accion}"]`)
+    if (btn) { btn.click(); return true }
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  return false
+}
+
+/** Renderiza como suplente confirmando la entrada (flujo normal). */
+async function renderConfirmando(container, opts) {
+  const render = renderAsistenciaView(container, opts)
+  await responderConfirmacion(container, 'confirmar')
+  await render
+}
+
 describe('asistenciaView — sesión compartida titular/suplente', () => {
   let container
 
   beforeEach(() => {
     container = document.createElement('div')
     vi.clearAllMocks()
+    sessionStorage.clear()
     maestroLogueado = { id: MAESTRO_SUPLENTE, user_id: 'user-suplente' }
     sesionesClaseQuery.eq.mockClear()
   })
 
   it('la consulta de la sesión de hoy NO filtra por maestro_id del actor logueado', async () => {
-    await renderAsistenciaView(container, { claseId: 'clase1' })
+    await renderConfirmando(container, { claseId: 'clase1' })
 
     const eqCalls = sesionesClaseQuery.eq.mock.calls.map(([col]) => col)
     expect(eqCalls).toContain('clase_id')
@@ -210,7 +228,7 @@ describe('asistenciaView — sesión compartida titular/suplente', () => {
   })
 
   it('el suplente entrando a su clase asignada dispara SUBSTITUTE_ENTER en la bitácora', async () => {
-    await renderAsistenciaView(container, { claseId: 'clase1' })
+    await renderConfirmando(container, { claseId: 'clase1' })
 
     expect(mockLogSubstituteActivity).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -226,5 +244,38 @@ describe('asistenciaView — sesión compartida titular/suplente', () => {
     await renderAsistenciaView(container, { claseId: 'clase1' })
 
     expect(mockLogSubstituteActivity).not.toHaveBeenCalled()
+  })
+
+  it('el suplente ve una confirmación antes de abrir la clase del titular', async () => {
+    const render = renderAsistenciaView(container, { claseId: 'clase1' })
+    const vioConfirmacion = await responderConfirmacion(container, 'confirmar')
+    await render
+    expect(vioConfirmacion).toBe(true)
+    // Tras confirmar se audita la entrada. (La franja visual se inserta después
+    // de _renderVista, que en este archivo de pruebas no se renderiza completo
+    // por los mocks; se verifica a mano en el navegador.)
+    expect(mockLogSubstituteActivity).toHaveBeenCalled()
+  })
+
+  it('si el suplente cancela, no entra ni se audita la entrada', async () => {
+    const navigate = vi.fn()
+    const render = renderAsistenciaView(container, { claseId: 'clase1', router: { navigate } })
+    await responderConfirmacion(container, 'cancelar')
+    await render
+    expect(navigate).toHaveBeenCalledWith('hoy')
+    expect(mockLogSubstituteActivity).not.toHaveBeenCalled()
+  })
+
+  it('la confirmación se pide una sola vez por clase y fecha', async () => {
+    await renderConfirmando(container, { claseId: 'clase1' })
+    const segundo = document.createElement('div')
+    await renderAsistenciaView(segundo, { claseId: 'clase1' })
+    expect(segundo.querySelector('[data-accion="confirmar"]')).toBeNull()
+  })
+
+  it('el titular no ve la confirmación de suplencia', async () => {
+    maestroLogueado = { id: MAESTRO_TITULAR, user_id: 'user-titular' }
+    await renderAsistenciaView(container, { claseId: 'clase1' })
+    expect(container.querySelector('[data-accion="confirmar"]')).toBeNull()
   })
 })

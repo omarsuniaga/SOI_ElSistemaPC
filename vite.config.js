@@ -43,8 +43,17 @@ const CSP_DEV = CSP.replace(
   "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net"
 )
 
+// Identificador único de cada build. Se incrusta en el JS (__APP_BUILD_ID__) y se
+// publica en /version.json: la app compara ambos para avisar "hay una versión nueva".
+const BUILD_ID = process.env.COMMIT_REF
+  ? process.env.COMMIT_REF.slice(0, 12)
+  : `${Date.now().toString(36)}`
+
 export default defineConfig({
   base: '/',
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
   build: {
       outDir: 'dist',
       rollupOptions: {
@@ -113,6 +122,17 @@ export default defineConfig({
       include: /[\\/]portales[\\/](fin|calendario)[\\/].*\.[tj]sx?$/,
     }),
     tailwindcss(),
+    {
+      name: 'emit-version-json',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'version.json',
+          source: JSON.stringify({ id: BUILD_ID, builtAt: new Date().toISOString() }),
+        })
+      },
+    },
     {
       name: 'handle-admin-route',
       configureServer(server) {

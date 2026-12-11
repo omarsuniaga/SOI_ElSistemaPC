@@ -12,6 +12,7 @@ import { disableMobileZoom } from './shared/utils/mobileZoomBlocker.js'
 disableMobileZoom()
 
 import { updatePwaApp } from './shared/utils/pwaUpdate.js'
+import { iniciarVigilanciaVersion } from './shared/utils/appVersionWatcher.js'
 
 // API pública para que la vista Perfil pueda solicitar una actualización manual.
 window.soiPwaUpdater = {
@@ -133,6 +134,9 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     .then((regs) => regs.forEach((r) => r.unregister()))
     .catch((err) => console.log('[PWA] Service Worker cleanup failed:', err))
 }
+
+// Aviso "Hay una versión nueva. Toca para actualizar" (compara /version.json con el build en ejecución)
+iniciarVigilanciaVersion()
 
 // PWA: Banner de instalación automática
 import './portal-maestros/components/pwaInstaller.js'

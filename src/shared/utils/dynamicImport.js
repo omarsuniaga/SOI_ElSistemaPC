@@ -100,6 +100,11 @@ export async function importarConReintento(thunk, opciones = {}) {
           return await new Promise(() => {})
         }
       }
+      // Ya se recargó una vez y sigue fallando: casi seguro hay una versión
+      // nueva publicada. Se avisa para mostrar la franja "Toca para actualizar".
+      if (typeof window !== 'undefined') {
+        try { window.dispatchEvent(new CustomEvent('app:chunk-load-failed')) } catch { /* noop */ }
+      }
       throw ultimoError
     }
   }

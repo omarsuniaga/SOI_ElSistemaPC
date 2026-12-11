@@ -302,6 +302,24 @@ export async function renderAsistenciaView(
     const { maestroIdSesion, esSuplente: esSuplenteDeEstaClase, idsRelevantes } =
       resolverPertenenciaClase(clase, maestro.id)
 
+    // Suplencia: la clase no es del maestro logueado. Antes de abrirla se pide
+    // una confirmación corta (una vez por clase y fecha en esta sesión del
+    // navegador) para evitar entrar por error a la clase de otro.
+    let titularNombreSuplencia = null
+    if (esSuplenteDeEstaClase) {
+      titularNombreSuplencia = await _nombreTitular(clase)
+      const confirmado = await _confirmarEntradaSuplencia(container, {
+        clase,
+        fecha: fechaHoy,
+        titularNombre: titularNombreSuplencia,
+      })
+      if (!confirmado) {
+        if (router?.navigate) router.navigate('hoy')
+        else window.location.hash = '#/hoy'
+        return
+      }
+    }
+
     // Bitácora: registra la simple entrada del suplente a la clase (asíncrono sin bloquear)
     if (esSuplenteDeEstaClase) {
       logSubstituteActivity({
@@ -529,10 +547,80 @@ export async function renderAsistenciaView(
       router,
       repertoireAdapter,
     })
+
+    if (esSuplenteDeEstaClase) {
+      container.insertAdjacentHTML(
+        'afterbegin',
+        `<div class="pm-suplencia-franja" role="status"><i class="bi bi-arrow-repeat me-1"></i>Estás registrando como <strong>suplente</strong> de ${escHTML(titularNombreSuplencia || 'el titular')}. La clase queda cubierta para los dos.</div>`,
+      )
+    }
   } catch (err) {
     console.error('[asistenciaView] Error fatal:', err.message, err.stack)
     container.innerHTML = `<p class="pm-empty" style="color:var(--pm-danger)">Error: ${escHTML(err.message)}</p>`
   }
+}
+
+// ─── Suplencias: confirmación y nombre del titular ──────────────
+
+async function _nombreTitular(clase) {
+  const titularId = clase?.maestro_principal_id || clase?.maestro_id
+  if (!titularId) return null
+  try {
+    const { data } = await supabase.from('maestros').select('nombre_completo').eq('id', titularId).maybeSingle()
+    return data?.nombre_completo || null
+  } catch (_) {
+    return null
+  }
+}
+
+function _claveConfirmacionSuplencia(claseId, fecha) {
+  return `pm_suplencia_ok_${claseId}_${fecha}`
+}
+
+/**
+ * Pantalla de confirmación dentro del contenedor (sin diálogos del navegador).
+ * Resuelve true si el suplente confirma; false si cancela.
+ */
+function _confirmarEntradaSuplencia(container, { clase, fecha, titularNombre }) {
+  const clave = _claveConfirmacionSuplencia(clase.id, fecha)
+  try {
+    if (sessionStorage.getItem(clave) === '1') return Promise.resolve(true)
+  } catch (_) { /* sin storage: se pregunta */ }
+
+  return new Promise((resolve) => {
+    container.innerHTML = `
+      <div class="pm-suplencia-confirm" role="dialog" aria-modal="true" aria-labelledby="pm-suplencia-confirm-title">
+        <div class="pm-suplencia-confirm-icon"><i class="bi bi-arrow-repeat"></i></div>
+        <h2 id="pm-suplencia-confirm-title">Esta clase no es tuya</h2>
+        <p><strong>${escHTML(clase.nombre || 'Clase')}</strong> es de <strong>${escHTML(titularNombre || 'otro maestro')}</strong>. Tú figuras como suplente.</p>
+        <p class="pm-suplencia-confirm-help">¿Vas a cubrirla y registrarla tú hoy?</p>
+        <div class="pm-suplencia-confirm-actions">
+          <button type="button" class="pm-btn pm-btn-secondary" data-accion="cancelar">Cancelar</button>
+          <button type="button" class="pm-btn pm-btn-primary" data-accion="confirmar">Sí, voy a registrarla</button>
+        </div>
+      </div>`
+    container.querySelector('[data-accion="confirmar"]').addEventListener('click', () => {
+      try { sessionStorage.setItem(clave, '1') } catch (_) { /* sin storage */ }
+      container.innerHTML = `<div class="pm-loading"><div class="pm-spinner"></div></div>`
+      resolve(true)
+    })
+    container.querySelector('[data-accion="cancelar"]').addEventListener('click', () => resolve(false))
+  })
+}
+
+if (typeof document !== 'undefined' && !document.getElementById('pm-suplencia-asist-styles')) {
+  const st = document.createElement('style')
+  st.id = 'pm-suplencia-asist-styles'
+  st.textContent = `
+    .pm-suplencia-franja { position: sticky; top: 0; z-index: 20; background: #e0f2fe; color: #0369a1; border-bottom: 2px solid #0ea5e9; padding: 0.5rem 0.75rem; font-size: 0.85rem; }
+    [data-theme="dark"] .pm-suplencia-franja { background: rgba(14,165,233,0.18); color: #7dd3fc; }
+    .pm-suplencia-confirm { max-width: 420px; margin: 2rem auto; padding: 1.5rem; border: 2px solid #0ea5e9; border-radius: 16px; text-align: center; background: var(--pm-surface, #fff); }
+    .pm-suplencia-confirm-icon { font-size: 2rem; color: #0ea5e9; }
+    .pm-suplencia-confirm h2 { font-size: 1.2rem; margin: 0.5rem 0; }
+    .pm-suplencia-confirm-help { color: var(--pm-text-muted, #6b7280); }
+    .pm-suplencia-confirm-actions { display: flex; gap: 0.75rem; justify-content: center; margin-top: 1rem; flex-wrap: wrap; }
+  `
+  document.head.appendChild(st)
 }
 
 function _renderVista(container, ctx) {

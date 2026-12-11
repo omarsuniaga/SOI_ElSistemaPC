@@ -13,6 +13,17 @@ import {
   invalidateClasesCache,
 } from '../services/maestroDataService.js'
 import { autoJustificarClasesProgramadas } from '../services/emergenteJustificacionService.js'
+import { separarClasesPorRol } from '../services/hoyPendientesService.js'
+
+// Las clases donde el maestro es suplente no se pintan por defecto: llenarían
+// el calendario de puntos que no controla. Se muestran con un interruptor.
+const PREF_MOSTRAR_SUPLENCIAS = 'pm_cal_mostrar_suplencias'
+function _leerPrefSuplencias() {
+  try { return localStorage.getItem(PREF_MOSTRAR_SUPLENCIAS) === '1' } catch (_) { return false }
+}
+function _guardarPrefSuplencias(valor) {
+  try { localStorage.setItem(PREF_MOSTRAR_SUPLENCIAS, valor ? '1' : '0') } catch (_) { /* sin storage */ }
+}
 import {
   getPeriodoActivo,
   obtenerEstadoCumplimientoMaestro,
@@ -49,6 +60,7 @@ export async function renderCalendarioView(container, { onFechaClick } = {}) {
   const hoy = new Date()
   let anio = hoy.getFullYear()
   let mes = hoy.getMonth()
+  let mostrarSuplencias = _leerPrefSuplencias()
 
   async function cargarYRenderizar() {
     try {
@@ -58,7 +70,8 @@ export async function renderCalendarioView(container, { onFechaClick } = {}) {
         classCount,
         hasAssignedClasses,
         actividadesPorFecha,
-      } = await _calcularEstadoMes(maestro.id, anio, mes)
+        suplenciaCount = 0,
+      } = await _calcularEstadoMes(maestro.id, anio, mes, { mostrarSuplencias })
 
       if (!hasAssignedClasses) {
         container.innerHTML = `
@@ -93,6 +106,13 @@ export async function renderCalendarioView(container, { onFechaClick } = {}) {
       _renderCalendario(container, anio, mes, hoy, estadoMap, dotsMap, {
         classCount,
         actividadesPorFecha,
+        suplenciaCount,
+        mostrarSuplencias,
+        onToggleSuplencias: () => {
+          mostrarSuplencias = !mostrarSuplencias
+          _guardarPrefSuplencias(mostrarSuplencias)
+          cargarYRenderizar()
+        },
         onFechaClick: (fecha) => {
           _openActionDrawer(fecha, container)
           onFechaClick?.(fecha)
@@ -136,7 +156,7 @@ export async function renderCalendarioView(container, { onFechaClick } = {}) {
  * - estadoMap: Map<'YYYY-MM-DD', 'registrada'|'pendiente'|'vencida'|'sin-clase'|'cubierta-emergente'>
  * - dotsMap: Map<'YYYY-MM-DD', Array<'verde'|'amarillo'|'rojo'|'gris'>> — un punto por clase del día
  */
-async function _calcularEstadoMes(maestroId, anio, mes) {
+async function _calcularEstadoMes(maestroId, anio, mes, { mostrarSuplencias = false } = {}) {
   const primerDia = new Date(anio, mes, 1)
   const ultimoDia = new Date(anio, mes + 1, 0)
   const prefijo = `${anio}-${String(mes + 1).padStart(2, '0')}`
@@ -146,6 +166,8 @@ async function _calcularEstadoMes(maestroId, anio, mes) {
   // 1. Obtener clases del maestro (con cache)
   const clases = await getMisClases()
   const claseIds = clases.map((c) => c.id)
+  const suplenciaIds = new Set(separarClasesPorRol(clases, maestroId).suplencias.map((c) => c.id))
+  const ocultar = (claseId) => !mostrarSuplencias && suplenciaIds.has(claseId)
 
   if (claseIds.length === 0) {
     return {
@@ -177,6 +199,8 @@ async function _calcularEstadoMes(maestroId, anio, mes) {
     const prioridad = { futura: 0, exonerada: 1, registrada: 1, 'cubierta_emergente': 1, pendiente: 2, vencida: 3 }
 
     for (const item of estados) {
+      if (ocultar(item.clase_id)) continue
+      const esSuplencia = suplenciaIds.has(item.clase_id)
       const estadoCalendario = item.estado === 'cubierta_emergente'
         ? 'cubierta-emergente'
         : item.estado
@@ -194,14 +218,14 @@ async function _calcularEstadoMes(maestroId, anio, mes) {
           : item.estado === 'pendiente' && item.sesion_id
             ? 'amarillo'
             : 'rojo'
-      dotsMap.get(item.fecha).push(dot)
+      dotsMap.get(item.fecha).push(esSuplencia && dot !== 'exonerada' ? 'suplencia' : dot)
     }
 
     for (const [fecha, estado] of estadoMap) {
       if (estado === 'futura') estadoMap.set(fecha, 'sin-clase')
     }
 
-    return { estadoMap, dotsMap, actividadesPorFecha, classCount: clases.length, hasAssignedClasses: true }
+    return { estadoMap, dotsMap, actividadesPorFecha, classCount: clases.length - suplenciaIds.size, hasAssignedClasses: true, suplenciaCount: suplenciaIds.size }
   } catch (error) {
     console.warn('[Calendario] RPC de cumplimiento no disponible; usando respaldo local.', error.message)
   }
@@ -252,6 +276,7 @@ async function _calcularEstadoMes(maestroId, anio, mes) {
   horarios.forEach((h) => {
     const dia = h.dia?.toLowerCase()
     if (!dia || !h.clase_id) return
+    if (ocultar(h.clase_id)) return
     if (!clasesPorDiaSem.has(dia)) clasesPorDiaSem.set(dia, new Set())
     clasesPorDiaSem.get(dia).add(h.clase_id)
     const key = `${dia}|${h.clase_id}`
@@ -413,7 +438,8 @@ async function _calcularEstadoMes(maestroId, anio, mes) {
     estadoMap,
     dotsMap,
     actividadesPorFecha,
-    classCount: clases.length,
+    classCount: clases.length - suplenciaIds.size,
+    suplenciaCount: suplenciaIds.size,
     hasAssignedClasses: true,
   }
 }
@@ -459,6 +485,9 @@ function _claseFinalizoHoy(horaFin) {
 function _renderCalendario(container, anio, mes, hoy, estadoMap, dotsMap, {
   classCount = 0,
   actividadesPorFecha,
+  suplenciaCount = 0,
+  mostrarSuplencias = false,
+  onToggleSuplencias,
   onFechaClick,
   onPrev,
   onNext,
@@ -490,7 +519,7 @@ function _renderCalendario(container, anio, mes, hoy, estadoMap, dotsMap, {
     const dots = dotsMap?.get(fecha) || []
     const hayAlerta = dots.includes('rojo') || dots.includes('amarillo')
     const dotsHTML = dots.length
-      ? `<div class="pm-day-dots">${dots.map((c) => `<span class="pm-day-dot pm-dot-${c}" ${c === 'exonerada' ? 'style="background:#8b5cf6" title="Registro exonerado"' : ''}></span>`).join('')}</div>`
+      ? `<div class="pm-day-dots">${dots.map((c) => `<span class="pm-day-dot pm-dot-${c}" ${c === 'exonerada' ? 'style="background:#8b5cf6" title="Registro exonerado"' : c === 'suplencia' ? 'style="background:#0ea5e9" title="Clase que cubres como suplente"' : ''}></span>`).join('')}</div>`
       : ''
     const esHoy = fecha === hoyStr ? 'today' : ''
     const isActive = fecha === activeDate
@@ -536,6 +565,11 @@ function _renderCalendario(container, anio, mes, hoy, estadoMap, dotsMap, {
             <i class="bi bi-hand-index-thumb"></i>
             <span>Toca un dia para ver clases del dia, borradores o crear una clase emergente.</span>
           </div>
+          ${suplenciaCount > 0 ? `
+          <label class="pm-cal-suplencias-toggle">
+            <input type="checkbox" id="pm-cal-suplencias" ${mostrarSuplencias ? 'checked' : ''}>
+            <span><i class="bi bi-arrow-repeat"></i> Ver clases que cubro como suplente (${suplenciaCount})</span>
+          </label>` : ''}
 
           <div class="pm-cal-grid-container">
             <div class="pm-cal-grid" role="grid" aria-label="Calendario ${MESES_ES[mes]} ${anio}">
@@ -545,6 +579,7 @@ function _renderCalendario(container, anio, mes, hoy, estadoMap, dotsMap, {
 
           <div class="pm-cal-legend" aria-label="Leyenda del calendario">
             <div class="pm-cal-legend-item"><div class="pm-cal-legend-dot" style="background:#8b5cf6"></div><span>Registro exonerado</span></div>
+            ${mostrarSuplencias && suplenciaCount > 0 ? '<div class="pm-cal-legend-item"><div class="pm-cal-legend-dot" style="background:#0ea5e9"></div><span>Suplencia registrada</span></div>' : ''}
             <div class="pm-cal-legend-item">
               <div class="pm-cal-legend-dot" style="background:var(--pm-success)"></div>
               <span>Clase registrada</span>
@@ -574,6 +609,16 @@ function _renderCalendario(container, anio, mes, hoy, estadoMap, dotsMap, {
   container.querySelector('#pm-cal-prev').addEventListener('click', onPrev)
   container.querySelector('#pm-cal-next').addEventListener('click', onNext)
   container.querySelector('#pm-cal-today')?.addEventListener('click', onToday)
+  container.querySelector('#pm-cal-suplencias')?.addEventListener('change', () => onToggleSuplencias?.())
+  if (!document.getElementById('pm-cal-suplencias-styles')) {
+    const st = document.createElement('style')
+    st.id = 'pm-cal-suplencias-styles'
+    st.textContent = `
+      .pm-cal-suplencias-toggle { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0; font-size: 0.85rem; color: #0369a1; cursor: pointer; }
+      .pm-cal-suplencias-toggle input { width: 1rem; height: 1rem; accent-color: #0ea5e9; }
+    `
+    document.head.appendChild(st)
+  }
 
   container.querySelectorAll('.pm-cal-day[data-fecha]').forEach((cell) => {
     cell.addEventListener('click', () => {

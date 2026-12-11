@@ -16,6 +16,18 @@ import { openClaseAnalysisModal } from '../components/claseAnalysisModal.js'
 import { openClaseEmergenteModal } from '../../modules/planificacion/components/claseEmergenteModal.js'
 import { abrirMapaDeRutas } from '../components/teacherRouteMapPanel.js'
 import { createClassAutoNavigation } from '../services/classAutoNavigation.js'
+import { obtenerEstadosAsistenciaMaestro } from '../../modules/asistencias/api/asistenciasSupabase.js'
+import {
+  DIAS_VENTANA_PENDIENTES,
+  TAMANO_PAGINA_PENDIENTES,
+  construirListaPendientes,
+  etiquetaAtraso,
+  nombreCorto,
+  pagina,
+  restarDias,
+  separarClasesPorRol,
+  suplenciasPorCubrir,
+} from '../services/hoyPendientesService.js'
 
 // ─── Detección de clase en curso ───────────────────────────────
 
@@ -122,12 +134,32 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
     ayer.setDate(ayer.getDate() - 1)
     const ayerStr = `${ayer.getFullYear()}-${String(ayer.getMonth() + 1).padStart(2, '0')}-${String(ayer.getDate()).padStart(2, '0')}`
 
-    const [todosHorarios, sesionesHastaHoy, inscripciones] = await Promise.all([
+    const titularIds = [...new Set(misClases
+      .filter((c) => c.maestro_suplente_id && String(c.maestro_suplente_id) === String(maestro.id))
+      .map((c) => c.maestro_principal_id || c.maestro_id)
+      .filter(Boolean))]
+
+    const [todosHorarios, sesionesHastaHoy, inscripciones, estadosPendientes, nombresTitulares] = await Promise.all([
       getHorariosClases(claseIds).catch(() => []),
       // Una sola consulta resumida sustituye los dos rangos solapados de sesiones.
       getSesionesResumen(maestro.id, desde3d, fechaHoy).catch(() => []),
       getInscripcionesClases(claseIds).catch(() => []),
+      // Fuente canónica de pendientes (misma que Calendario y Admin). null = no disponible.
+      obtenerEstadosAsistenciaMaestro(maestro.id, restarDias(fechaHoy, DIAS_VENTANA_PENDIENTES), fechaHoy)
+        .catch((err) => {
+          console.warn('[HoyView] RPC de pendientes no disponible; usando respaldo local.', err?.message)
+          return null
+        }),
+      _cargarNombresMaestros(titularIds),
     ])
+
+    const { suplencias } = separarClasesPorRol(misClases, maestro.id, nombresTitulares)
+    const suplenciaMap = new Map(suplencias.map((c) => [c.id, c]))
+
+    // Lista completa de pendientes (sin botón "Ver todos": se carga al hacer scroll).
+    const listaPendientes = estadosPendientes
+      ? construirListaPendientes(estadosPendientes, fechaHoy)
+      : _pendientesRespaldo(sesionesHastaHoy, claseIds, clasesMap, ayerStr)
 
     const horarios = (todosHorarios || [])
       .filter((h) => h.dia?.toLowerCase() === diaHoy)
@@ -147,20 +179,14 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
               </button>
             </div>
           </div>
+          <div class="pm-hoy-pendientes-slot"></div>
         </div>
       `
+      _montarListaPendientes(container, listaPendientes, maestro.id)
       _bindEmptyStateEmergente(container, fechaHoy, maestro.id, misClases)
       autoNavigation.cancel()
       return
     }
-
-    const pendientesRecientes = (sesionesHastaHoy || []).filter((s) => {
-      if (s.fecha > ayerStr) return false
-      if (!claseIds.includes(s.clase_id)) return false
-      const tieneAsistencia = Array.isArray(s.asistencia) && s.asistencia.length > 0
-      const tieneContenido = typeof s.contenido === 'string' && s.contenido.trim().length > 0
-      return !tieneAsistencia && !(s.borrador === false && tieneContenido)
-    })
 
     const sesionesHoy = (sesionesHastaHoy || []).filter(
       (s) => s.fecha === fechaHoy && claseIds.includes(s.clase_id),
@@ -190,17 +216,17 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
     let claseEnCursoId = null   // primera clase en curso no registrada → auto-nav
     let claseEnCursoRegistradaId = null  // en curso pero ya registrada → solo badge
 
-    // 6. Renderizar
-    const listHTML = horarios
-      .map((h) => {
+    // 6. Renderizar — tarjetas propias y de suplencia por separado
+    const renderCard = (h) => {
         const clase = clasesMap[h.clase_id]
+        const suplencia = suplenciaMap.get(clase.id) || null
         const registrada = registradasHoy.has(clase.id)
         const totalAlumnos = alumnosPorClase[clase.id] || 0
         const temporal = _estadoTemporal(h.hora_inicio, h.hora_fin, ahoraMin)
         const ruta = rutaMap[String(clase.id)] || null
 
-        // Rastrear clase en curso
-        if (temporal === 'en-curso') {
+        // Rastrear clase en curso (solo propias: no auto-navegar a la clase de otro)
+        if (temporal === 'en-curso' && !suplencia) {
           if (!registrada && !claseEnCursoId)          claseEnCursoId = clase.id
           if (registrada && !claseEnCursoRegistradaId) claseEnCursoRegistradaId = clase.id
         }
@@ -217,7 +243,12 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
             ? `<span class="pm-badge pm-badge-proxima"><i class="bi bi-clock me-1"></i>Próximamente</span>`
             : ''
 
+        const suplenciaBadge = suplencia
+          ? `<span class="pm-badge pm-badge-suplencia" title="No es tu clase: la cubres como suplente"><i class="bi bi-arrow-repeat me-1"></i>Suplente de ${escHTML(nombreCorto(suplencia.titularNombre))}</span>`
+          : ''
+
         const estadoClass = [
+          suplencia ? 'pm-clase-suplencia' : '',
           registrada ? 'registrada' : 'sin-registrar',
           temporal === 'en-curso' ? 'pm-clase-en-curso' : '',
           temporal === 'proxima'  ? 'pm-clase-proxima'  : '',
@@ -229,6 +260,7 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
           <div class="d-flex justify-content-between align-items-start mb-2">
             <div class="pm-clase-nombre">${escHTML(clase.nombre)}</div>
             <div class="d-flex flex-wrap gap-1 justify-content-end align-items-start">
+              ${suplenciaBadge}
               ${temporalBadge}
               ${registradaBadge}
               <button class="pm-analisis-btn" data-clase-id="${clase.id}" title="Analizar" aria-label="Analizar clase">
@@ -256,63 +288,58 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
           }
         </div>
       `
-      })
-      .join('')
+    }
 
-    // Banner de pendientes recientes
-    const pendientesHTML =
-      pendientesRecientes.length > 0
-        ? `
-      <div class="pm-pendientes-banner">
-        <div class="pm-pendientes-header">
-          <i class="bi bi-clipboard-x-fill"></i>
-          <span>${
-            pendientesRecientes.length === 1
-              ? '1 clase sin registrar de los últimos días'
-              : `${pendientesRecientes.length} clases sin registrar de los últimos días`
-          }</span>
-        </div>
-        <div class="pm-pendientes-list">
-          ${pendientesRecientes
-            .map((s) => {
-              const clase = clasesMap[s.clase_id]
-              if (!clase) return ''
-              const fechaCorta = s.fecha ? s.fecha.split('-').reverse().slice(0, 2).join('/') : '—'
-              return `
-              <button class="pm-pendiente-item" data-clase-id="${clase.id}" data-fecha="${s.fecha}">
-                <div class="pm-pendiente-info">
-                  <span class="pm-pendiente-nombre">${escHTML(clase.nombre)}</span>
-                  <span class="pm-pendiente-fecha">${fechaCorta}</span>
-                </div>
-                <span class="pm-pendiente-cta">Registrar <i class="bi bi-arrow-right"></i></span>
-              </button>`
-            })
-            .join('')}
-        </div>
+    const horariosPropios = horarios.filter((h) => clasesMap[h.clase_id] && !suplenciaMap.has(h.clase_id))
+    const horariosSuplencia = horarios.filter((h) => suplenciaMap.has(h.clase_id))
+    const listHTML = horariosPropios.map(renderCard).join('')
+    const suplenciaHTML = horariosSuplencia.map(renderCard).join('')
+
+    const porCubrir = suplenciasPorCubrir(
+      horariosSuplencia.map((h) => ({ clase: suplenciaMap.get(h.clase_id), horario: h })),
+      registradasHoy,
+      ahoraMin,
+    )
+
+    const porCubrirHTML = porCubrir.length
+      ? `
+      <div class="pm-por-cubrir">
+        <div class="pm-por-cubrir-header"><i class="bi bi-exclamation-triangle-fill"></i>
+          <span>Por cubrir hoy: el titular no ha registrado</span></div>
+        ${porCubrir.map(({ clase, horario }) => `
+          <button class="pm-pendiente-item" data-clase-id="${clase.id}" data-fecha="${fechaHoy}">
+            <div class="pm-pendiente-info">
+              <span class="pm-pendiente-nombre">${escHTML(clase.nombre)}</span>
+              <span class="pm-pendiente-fecha">${formatHora(horario.hora_inicio)} · Suplente de ${escHTML(nombreCorto(clase.titularNombre))}</span>
+            </div>
+            <span class="pm-pendiente-cta">Cubrir <i class="bi bi-arrow-right"></i></span>
+          </button>`).join('')}
       </div>`
-        : ''
+      : ''
 
     container.innerHTML = `
       <div style="padding: 1rem 1rem 2rem;">
         <h2 class="pm-date-header">${capitalize(diaHoy)} ${formatFechaPortal(hoy)}</h2>
-        ${pendientesHTML}
+        ${porCubrirHTML}
         <div class="pm-clases-container">
-          ${listHTML}
+          ${listHTML || '<p class="pm-empty">Hoy no tienes clases propias.</p>'}
         </div>
+        ${suplenciaHTML ? `
+        <details class="pm-suplencias-section">
+          <summary><i class="bi bi-arrow-repeat me-1"></i>Clases que cubro como suplente (${horariosSuplencia.length})</summary>
+          <p class="pm-suplencias-help">No son tus clases. Entra solo si te toca cubrir al titular.</p>
+          <div class="pm-clases-container">${suplenciaHTML}</div>
+        </details>` : ''}
+        <div class="pm-hoy-pendientes-slot"></div>
       </div>
     `
 
-    // Clicks en pendientes recientes
-    container.querySelectorAll('.pm-pendiente-item').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const claseId = btn.dataset.claseId
-        const fecha = btn.dataset.fecha
-        try {
-          await academicService.createSnapshotFromPlan(claseId, fecha, maestro.id)
-        } catch (_) {
-          /* no bloqueamos */
-        }
-        if (window.router) window.router.navigate(`asistencia?clase=${claseId}&fecha=${fecha}`)
+    _montarListaPendientes(container, listaPendientes, maestro.id)
+
+    // Clicks en "por cubrir"
+    container.querySelectorAll('.pm-por-cubrir .pm-pendiente-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (window.router) window.router.navigate(`asistencia?clase=${btn.dataset.claseId}&fecha=${btn.dataset.fecha}`)
       })
     })
 
@@ -387,6 +414,141 @@ export async function renderHoyView(container, { onClaseClick } = {}) {
     autoNavigation.cancel()
     container.innerHTML = `<p class="pm-empty" style="color:var(--pm-danger)">Error al cargar clases: ${escHTML(err.message)}</p>`
   }
+}
+
+// ─── Hoy y pendientes: helpers ─────────────────────────────────
+
+/** id → nombre_completo de los maestros indicados (titulares de mis suplencias). */
+async function _cargarNombresMaestros(ids) {
+  const mapa = new Map()
+  if (!ids || ids.length === 0) return mapa
+  try {
+    const { data, error } = await supabase.from('maestros').select('id, nombre_completo').in('id', ids)
+    if (error) throw error
+    for (const m of data || []) mapa.set(String(m.id), m.nombre_completo)
+  } catch (err) {
+    console.warn('[HoyView] No se pudieron cargar los nombres de los titulares:', err?.message)
+  }
+  return mapa
+}
+
+/**
+ * Respaldo si la RPC canónica no responde: sesiones abiertas sin registrar de
+ * los últimos días (comportamiento anterior de la vista).
+ */
+function _pendientesRespaldo(sesiones, claseIds, clasesMap, ayerStr) {
+  return (sesiones || [])
+    .filter((s) => {
+      if (s.fecha > ayerStr || !claseIds.includes(s.clase_id)) return false
+      const tieneAsistencia = Array.isArray(s.asistencia) && s.asistencia.length > 0
+      const tieneContenido = typeof s.contenido === 'string' && s.contenido.trim().length > 0
+      return !tieneAsistencia && !(s.borrador === false && tieneContenido)
+    })
+    .map((s) => ({
+      clase_id: s.clase_id,
+      clase_nombre: clasesMap[s.clase_id]?.nombre || 'Clase',
+      fecha: s.fecha,
+      hora_inicio: null,
+      estado: 'pendiente',
+      dias_atraso: null,
+    }))
+    .sort((a, b) => (a.fecha < b.fecha ? 1 : -1))
+}
+
+function _pendienteItemHTML(p) {
+  const fechaTxt = p.fecha ? formatFechaPortal(new Date(`${p.fecha}T12:00:00`)) : '—'
+  const atraso = Number.isFinite(p.dias_atraso) ? etiquetaAtraso(p.dias_atraso) : ''
+  const hora = p.hora_inicio ? ` · ${formatHora(p.hora_inicio)}` : ''
+  return `
+    <button class="pm-pendiente-item ${p.estado === 'vencida' ? 'pm-pendiente-vencida' : ''}" data-clase-id="${p.clase_id}" data-fecha="${p.fecha}">
+      <div class="pm-pendiente-info">
+        <span class="pm-pendiente-nombre">${escHTML(p.clase_nombre || 'Clase')}</span>
+        <span class="pm-pendiente-fecha">${escHTML(fechaTxt)}${hora}${atraso ? ` · ${atraso}` : ''}</span>
+      </div>
+      <span class="pm-pendiente-cta">Registrar <i class="bi bi-arrow-right"></i></span>
+    </button>`
+}
+
+/**
+ * Monta la lista de pendientes en `.pm-hoy-pendientes-slot`: una sola lista,
+ * de la fecha más reciente a la más antigua, que se va cargando sola al
+ * hacer scroll (sin botón "Ver todos").
+ */
+function _montarListaPendientes(container, lista, maestroId) {
+  const slot = container.querySelector('.pm-hoy-pendientes-slot')
+  if (!slot) return
+  if (!lista || lista.length === 0) {
+    slot.innerHTML = `<div class="pm-pendientes-ok"><i class="bi bi-check2-circle me-1"></i>Estás al día: no tienes clases pendientes de registrar.</div>`
+    return
+  }
+  slot.innerHTML = `
+    <section class="pm-pendientes-banner" aria-label="Clases pendientes de registrar">
+      <div class="pm-pendientes-header">
+        <i class="bi bi-clipboard-x-fill"></i>
+        <span>${lista.length === 1 ? '1 clase pendiente de registrar' : `${lista.length} clases pendientes de registrar`}</span>
+      </div>
+      <div class="pm-pendientes-list"></div>
+      <div class="pm-pendientes-sentinel" aria-hidden="true"></div>
+    </section>`
+
+  const listEl = slot.querySelector('.pm-pendientes-list')
+  const sentinel = slot.querySelector('.pm-pendientes-sentinel')
+  let numeroPagina = 0
+
+  const cargarSiguiente = () => {
+    const items = pagina(lista, numeroPagina, TAMANO_PAGINA_PENDIENTES)
+    if (items.length === 0) return false
+    listEl.insertAdjacentHTML('beforeend', items.map(_pendienteItemHTML).join(''))
+    numeroPagina += 1
+    return numeroPagina * TAMANO_PAGINA_PENDIENTES < lista.length
+  }
+
+  let hayMas = cargarSiguiente()
+  if (hayMas && typeof IntersectionObserver === 'function') {
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      hayMas = cargarSiguiente()
+      if (!hayMas) observer.disconnect()
+    }, { rootMargin: '200px' })
+    observer.observe(sentinel)
+  } else if (hayMas) {
+    // Entornos sin IntersectionObserver: se muestra todo de una vez.
+    while (cargarSiguiente()) { /* cargar todo */ }
+  }
+
+  // Delegación: sirve también para los ítems que se cargan después.
+  listEl.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.pm-pendiente-item')
+    if (!btn) return
+    const { claseId, fecha } = btn.dataset
+    try {
+      await academicService.createSnapshotFromPlan(claseId, fecha, maestroId)
+    } catch (_) {
+      /* no bloqueamos */
+    }
+    if (window.router) window.router.navigate(`asistencia?clase=${claseId}&fecha=${fecha}`)
+  })
+}
+
+if (!document.getElementById('pm-hoy-suplencias-styles')) {
+  const st = document.createElement('style')
+  st.id = 'pm-hoy-suplencias-styles'
+  st.textContent = `
+    .pm-clase-card.pm-clase-suplencia {
+      border-left: 4px solid #0ea5e9; background: rgba(14, 165, 233, 0.06);
+    }
+    .pm-badge-suplencia { background: rgba(14,165,233,0.15) !important; color: #0369a1 !important; border-color: rgba(14,165,233,0.35) !important; }
+    .pm-suplencias-section { margin-top: 1.25rem; border: 1px dashed rgba(14,165,233,0.45); border-radius: 12px; padding: 0.5rem 0.75rem; }
+    .pm-suplencias-section > summary { cursor: pointer; font-weight: 700; color: #0369a1; padding: 0.35rem 0; }
+    .pm-suplencias-help { font-size: 0.8rem; color: var(--pm-text-muted, #6b7280); margin: 0.25rem 0 0.5rem; }
+    .pm-por-cubrir { border: 2px solid #0ea5e9; border-radius: 12px; padding: 0.75rem; margin-bottom: 1rem; background: rgba(14,165,233,0.08); }
+    .pm-por-cubrir-header { display: flex; gap: 0.5rem; align-items: center; font-weight: 700; color: #0369a1; margin-bottom: 0.5rem; }
+    .pm-hoy-pendientes-slot { margin-top: 1.25rem; }
+    .pm-pendiente-item.pm-pendiente-vencida .pm-pendiente-fecha { color: var(--pm-danger, #dc2626); }
+    .pm-pendientes-ok { font-size: 0.85rem; color: var(--pm-success, #16a34a); padding: 0.5rem 0; }
+    .pm-pendientes-sentinel { height: 1px; }
+  `
+  document.head.appendChild(st)
 }
 
 // ─── Mapa de rutas del maestro (por clase) ────────────────────────
@@ -648,7 +810,7 @@ if (!document.getElementById('pm-hoy-pendientes-styles')) {
       display: inline-block;
     }
     .pm-eme-motivo-suplencia     { background: rgba(59,130,246,0.1); color: #2563eb; }
-    .pm-eme-motivo-eventual      { background: rgba(139,92,246,0.1); color: #7c3aed; }
+    .pm-eme-motivo-eventual      { background: rgba(14,165,233,0.1); color: #0369a1; }
     .pm-eme-motivo-reforzamiento { background: rgba(16,185,129,0.1); color: #059669; }
     .pm-eme-motivo-otro          { background: rgba(245,158,11,0.1); color: #d97706; }
 

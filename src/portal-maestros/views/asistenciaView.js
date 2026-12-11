@@ -1413,12 +1413,18 @@ function _renderVista(container, ctx) {
       [data-theme="light"] .pm-route-tree-dropdown-box {
         border-top-color: #e5e7eb;
       }
-      /* Botón Guardar Flotante (FAB) alineado abajo a la derecha */
+      /* Reserva un espacio fuera del área de scroll para el FAB.
+         Así no se superpone a los controles de asistencia. */
+      .pm-view:has(.pm-view-content.active .pm-asist-root) {
+        margin-bottom: calc(var(--pm-bottom-nav-h, 64px) + 88px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: 0 !important;
+      }
+      .pm-view-content.active:has(.pm-asist-root) {
+        transform: none !important;
+      }
       .pm-asist-actions-fixed {
-        position: fixed;
-        bottom: calc(var(--pm-bottom-nav-h, 72px) + 16px);
-        right: 18px;
-        left: auto;
+        position: static;
+        margin-top: 1rem;
         padding: 0;
         background: transparent;
         display: flex;
@@ -1431,7 +1437,7 @@ function _renderVista(container, ctx) {
         z-index: 1050;
         border: none;
         box-shadow: none;
-        pointer-events: none; /* No molesta ningún botón de fondo */
+        pointer-events: none; /* Solo los botones reciben eventos */
       }
       .pm-asist-btn-obs {
         pointer-events: auto;
@@ -1455,17 +1461,25 @@ function _renderVista(container, ctx) {
         transform: translateY(-2px);
       }
       .pm-asist-btn-save {
+        position: fixed;
+        bottom: calc(var(--pm-bottom-nav-h, 64px) + 20px + env(safe-area-inset-bottom, 0px));
+        right: max(18px, env(safe-area-inset-right, 0px));
+        z-index: 1050;
         pointer-events: auto;
         background: linear-gradient(135deg, var(--pm-primary, #2563eb) 0%, #1d4ed8 100%);
         color: #fff;
         border: 1px solid rgba(255, 255, 255, 0.2);
-        padding: 0.75rem 1.35rem;
-        border-radius: 999px;
-        font-weight: 700;
-        font-size: 0.92rem;
+        box-sizing: border-box;
+        width: 56px;
+        height: 56px;
+        min-width: 56px;
+        min-height: 56px;
+        padding: 0;
+        border-radius: 50%;
+        font-size: 1.4rem;
         display: inline-flex;
         align-items: center;
-        gap: 0.55rem;
+        justify-content: center;
         cursor: pointer;
         box-shadow: 0 8px 24px rgba(37, 99, 235, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
@@ -1566,14 +1580,10 @@ function _renderVista(container, ctx) {
         }
 
         .pm-asist-btn-save {
-          padding: 0.65rem 1.15rem;
-          font-size: 0.85rem;
-          border-radius: 999px;
-          min-height: unset;
+          right: max(14px, env(safe-area-inset-right, 0px));
         }
 
-        .pm-asist-btn-obs i,
-        .pm-asist-btn-save i {
+        .pm-asist-btn-obs i {
           font-size: 0.95rem;
         }
 
@@ -1708,8 +1718,8 @@ function _renderVista(container, ctx) {
         <button id="btn-evaluar-presentes" type="button" class="pm-asist-btn-obs">
           <i class="bi bi-star"></i> Evaluar presentes
         </button>
-        <button id="btn-guardar" class="pm-asist-btn-save">
-          <i class="bi bi-cloud-upload"></i> Guardar sesión
+        <button id="btn-guardar" type="button" class="pm-asist-btn-save" aria-label="Guardar sesión" title="Guardar sesión">
+          <i class="bi bi-floppy" aria-hidden="true"></i>
         </button>
       </div>
     </div> <!-- Fin pm-asist-content -->
@@ -2892,8 +2902,13 @@ function _renderVista(container, ctx) {
 
   container.querySelector('#btn-guardar').onclick = async () => {
     const btn = container.querySelector('#btn-guardar')
-    const originalText = btn.textContent
-    btn.textContent = 'Guardando...'
+    const setSaveIcon = (icon, label) => {
+      btn.innerHTML = '<i class="bi bi-' + icon + '" aria-hidden="true"></i>'
+      btn.setAttribute('aria-label', label)
+      btn.title = label
+    }
+    setSaveIcon('hourglass-split', 'Guardando sesión…')
+    announce('Guardando sesión…')
     btn.disabled = true
 
     // Use mutex to serialize with autosave — prevents lost updates from concurrent saves
@@ -3097,7 +3112,7 @@ function _renderVista(container, ctx) {
         // registro real de avance por indicador vive en evaluacion_indicador, vía el
         // Mapa de Rutas (teacherRouteMapPanel.js / IndicadorGradingModal.js).)
 
-        btn.textContent = '✓ Guardado'
+        setSaveIcon('check-lg', 'Sesión guardada')
         btn.style.background = 'var(--apple-success)'
 
         // Mostrar los botones de reporte una vez guardado
@@ -3334,7 +3349,7 @@ function _renderVista(container, ctx) {
         if (editarBtn)
           editarBtn.onclick = () => {
             overlay.remove()
-            btn.textContent = 'Guardar sesión'
+            setSaveIcon('floppy', 'Guardar sesión')
             btn.style.background = ''
             btn.disabled = false
             btn.style.display = ''
@@ -3466,11 +3481,13 @@ function _renderVista(container, ctx) {
         }
       } catch (err) {
         console.error('Error al guardar sesión:', err)
-        btn.textContent = err.message || 'Error al guardar'
+        setSaveIcon('exclamation-triangle', err.message || 'Error al guardar')
+        announce(err.message || 'Error al guardar')
         btn.style.background = 'var(--pm-danger)'
         btn.disabled = false
         setTimeout(() => {
-          btn.textContent = originalText
+          if (btn.disabled) return
+          setSaveIcon('floppy', 'Guardar sesión')
           btn.style.background = ''
         }, 3000)
       }

@@ -9,6 +9,7 @@ vi.mock('../domain/inactiveStudentsPdf.js', () => ({ downloadInactiveStudentsPdf
 
 vi.mock('../api/alumnosApi.js', () => ({
   obtenerAlumnosInactivos: vi.fn(),
+  reviewDirectory: vi.fn(async () => []),
   reactivarAlumno: vi.fn(),
 }))
 

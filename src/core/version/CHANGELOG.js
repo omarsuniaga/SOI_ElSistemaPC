@@ -15,11 +15,16 @@
  *   3. Hacer commit con mensaje: "chore: bump version to X.Y.Z"
  */
 
-export const APP_VERSION = '1.10.0'
+export const APP_VERSION = '1.11.0'
 export const APP_BUILD_DATE = '2026-12-12'
 
 /** @type {Array<{version: string, date: string, type: string, title: string, changes: string[], author?: string}>} */
 export const CHANGELOG = [
+  {
+    version: '1.11.0', date: '2026-12-12', type: 'feature', title: 'Retiros y comparación con Finanzas',
+    changes: ['Agrega expedientes históricos verificados desde el cruce o de forma manual.', 'Registra motivos de retiro y consulta bajas anteriores.', 'Compara el listado de Finanzas en Excel o PDF con alumnos activos e inactivos sin cambiar sus estados.'],
+    author: 'SOI',
+  },
   {
     version: '1.10.0', date: '2026-12-12', type: 'feature', title: 'Listado de alumnos inactivos en PDF',
     changes: ['Descarga la lista numerada con nombre completo e instrumento. El PDF respeta los filtros de la vista.'],

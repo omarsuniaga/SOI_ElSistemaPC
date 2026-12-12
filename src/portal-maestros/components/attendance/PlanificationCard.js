@@ -147,16 +147,30 @@ export function createPlanificationCard(container, opts) {
     }
   }
 
+  function setPlanState(state, label) {
+    if (planificacionCard) planificacionCard.dataset.planState = state
+    if (planNombreEl && label) planNombreEl.textContent = label
+    if (state !== 'ready') {
+      const badge = container.querySelector('#pm-active-tema-badge')
+      if (badge) { badge.textContent = ''; badge.style.display = 'none' }
+    }
+  }
+
   async function init() {
     try {
+      if (!planificacionCard) return
       planificacionCard.style.display = ''
+      setPlanState('loading', 'Cargando planificación…')
+      teacherActiveIndicador = null
+      weeklyPlan = null
+      if (treeContainer) treeContainer.textContent = 'Cargando planificación…'
       // Cargar/refrescar datos conserva la apertura elegida por el maestro.
       activeRoute = await weeklyPlanAdapter.obtenerRutaActivaPorGrupo(claseId)
 
       if (!activeRoute) {
         const hasTeacherRoute = await loadTeacherRouteFallback()
         if (!hasTeacherRoute) {
-          if (planNombreEl) planNombreEl.textContent = 'Sin guía ACM asignada'
+          setPlanState('empty', 'Sin guía ACM asignada')
           renderNoRouteMap()
         }
         return
@@ -168,17 +182,24 @@ export function createPlanificationCard(container, opts) {
         await weeklyPlanAdapter.obtenerPlanSemanalPorNivel(activeRoute.level_id, 'violín')
       teacherAdjustmentsMap = await loadTeacherAdjustmentsMap(activeRoute?.weekly_plan_id)
 
-      if (planNombreEl) {
-        planNombreEl.textContent = weeklyPlan?.instrument
-          ? `${weeklyPlan.instrument} · Ruta Activa ACM`
-          : 'Ruta Activa ACM'
+      if (!weeklyPlan) {
+        setPlanState('empty', 'Ruta ACM sin plan semanal')
+        if (treeContainer) treeContainer.textContent = 'La ruta activa no tiene un plan semanal disponible. Revisa la configuración de la planificación.'
+        return
       }
-
+      setPlanState('ready', weeklyPlan.instrument
+        ? `${weeklyPlan.instrument} · Ruta Activa ACM`
+        : 'Ruta Activa ACM')
       renderWeeklyCard()
     } catch (err) {
       console.error('[PlanificationCard] Error inicializando:', err)
+      setPlanState('error', 'No se pudo cargar la planificación')
       if (treeContainer) {
-        treeContainer.innerHTML = `<div style="color:#ef4444;font-size:0.8rem;padding:8px;">Error al cargar planificación semanal: ${err.message}</div>`
+        treeContainer.innerHTML = '<div role="status" style="color:var(--pm-text-muted);font-size:0.85rem;padding:8px;">No se pudo cargar la planificación. <button type="button" class="btn btn-sm btn-outline-primary" data-retry-plan>Reintentar</button></div>'
+        treeContainer.querySelector('[data-retry-plan]')?.addEventListener('click', (event) => {
+          event.stopPropagation()
+          init()
+        })
       }
     }
   }
@@ -479,9 +500,7 @@ export function createPlanificationCard(container, opts) {
 
       if (indList.length === 0) return false
 
-      if (planNombreEl) {
-        planNombreEl.textContent = `${route.nombre || 'Malla de Clase'} (Malla Docente)`
-      }
+      setPlanState('ready', `${route.nombre || 'Malla de Clase'} (Malla Docente)`)
 
       await renderTeacherRouteCard(route, indList)
       return true

@@ -51,9 +51,17 @@ export async function renderAlumnosInactivosView(container, params = {}) {
     state.cargando = true
     renderLoading(container)
 
-    const { alumnos, total } = await obtenerAlumnosInactivos()
-    state.totalAlumnos = total ?? (alumnos || []).length
-    state.alumnosOriginales = alumnos || []
+    const pageSize = 500
+    let page = 0
+    do {
+      const { alumnos, total } = await obtenerAlumnosInactivos({ page, pageSize })
+      state.alumnosOriginales.push(...(alumnos || []))
+      state.totalAlumnos = total ?? state.alumnosOriginales.length
+      if (!alumnos?.length && state.alumnosOriginales.length < state.totalAlumnos) {
+        throw new Error('No se pudo completar el listado de alumnos inactivos')
+      }
+      page++
+    } while (state.alumnosOriginales.length < state.totalAlumnos)
     state.alumnos = [...state.alumnosOriginales]
     state.cargando = false
 
@@ -83,6 +91,9 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
   function renderContent(container) {
     const actionsHtml = `
+      <button type="button" class="btn btn-primary btn-sm d-flex align-items-center gap-1" id="btnInactivePdf" title="Descargar el listado según los filtros actuales">
+        <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Descargar PDF
+      </button>
       <button class="btn btn-outline-primary btn-sm d-flex align-items-center gap-1" id="btnVolverActivos" title="Volver al listado de alumnos activos">
         <i class="bi bi-arrow-left"></i> <span>Alumnos Activos</span>
       </button>
@@ -187,6 +198,23 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
   function attachEvents(container) {
     const signal = abortController.signal
+    const pdfButton = container.querySelector('#btnInactivePdf')
+    pdfButton?.addEventListener('click', async () => {
+      const students = state.alumnos
+      if (!students.length) return
+      pdfButton.disabled = true
+      pdfButton.setAttribute('aria-busy', 'true')
+      try {
+        const { downloadInactiveStudentsPdf } = await import('../domain/inactiveStudentsPdf.js')
+        downloadInactiveStudentsPdf(students)
+      } catch (error) {
+        console.error('Error al generar el PDF de alumnos inactivos', error)
+        AppToast.error('No se pudo generar el PDF. Intenta de nuevo.')
+      } finally {
+        pdfButton.removeAttribute('aria-busy')
+        pdfButton.disabled = !state.alumnos.length
+      }
+    }, { signal })
 
     container.querySelector('#btnVolverActivos')?.addEventListener('click', () => {
       if (window.router?.navigate) {
@@ -283,6 +311,9 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
       return matchSearch && matchInstrumento
     })
+
+    const pdfButton = container.querySelector('#btnInactivePdf')
+    if (pdfButton) pdfButton.disabled = !state.alumnos.length || pdfButton.hasAttribute('aria-busy')
 
     const tbody = container.querySelector('#inactivosTBody')
     const emptyContainer = container.querySelector('#inactivosEmptyContainer')

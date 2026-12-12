@@ -1295,11 +1295,9 @@ function _renderVista(container, ctx) {
       [data-theme="light"] .pm-route-selector { background: #fff; color: #374151; border-color: #d1d5db; }
       [data-theme="light"] .pm-route-selector-label { color: #6b7280; }
 
-      /* ── Planificacion Card Premium (Glassmorphism) ── */
+      /* Tarjeta de planificación: superficie sólida, sin capa de desenfoque. */
       .pm-planificacion-card {
-        background: rgba(var(--pm-surface-rgb, 30, 41, 59), 0.7);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        background: var(--pm-surface, #1e293b);
         border: 1px solid rgba(255, 255, 255, 0.1);
         border-radius: 20px;
         margin: 1rem;
@@ -1315,17 +1313,25 @@ function _renderVista(container, ctx) {
         transition: all 0.3s ease;
       }
       .pm-planificacion-header:hover { background: rgba(255, 255, 255, 0.05); }
-      .pm-planificacion-header-left { display: flex; align-items: center; gap: 1rem; }
+      .pm-planificacion-card[data-plan-state="empty"] .pm-planificacion-header,
+      .pm-planificacion-card[data-plan-state="error"] .pm-planificacion-header {
+        padding: 0.65rem 0.85rem;
+      }
+      .pm-planificacion-card[data-plan-state="empty"] .pm-planificacion-icon-box,
+      .pm-planificacion-card[data-plan-state="error"] .pm-planificacion-icon-box {
+        width: 32px; height: 32px; flex-shrink: 0; font-size: 1rem;
+      }
+      .pm-planificacion-header-left { display: flex; align-items: center; gap: 0.75rem; flex: 1; min-width: 0; }
       .pm-planificacion-icon-box {
         width: 42px; height: 42px; background: linear-gradient(135deg, var(--pm-primary), #60a5fa);
         border-radius: 12px; display: flex; align-items: center; justify-content: center;
         font-size: 1.4rem; box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
       }
-      .pm-planificacion-info { display: flex; flex-direction: column; }
+      .pm-planificacion-info { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
       .pm-planificacion-label { font-size: 0.65rem; font-weight: 800; color: var(--pm-primary); text-transform: uppercase; letter-spacing: 1px; }
-      .pm-planificacion-nombre { font-size: 1.1rem; font-weight: 700; color: #fff; margin-top: 2px; }
+      .pm-planificacion-nombre { font-size: 1.1rem; font-weight: 700; color: var(--pm-text, #fff); margin-top: 2px; }
       
-      .pm-planificacion-actions { display: flex; align-items: center; gap: 0.75rem; }
+      .pm-planificacion-actions { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; }
       .pm-btn-circle {
         width: 36px; height: 36px; border-radius: 50%; background: rgba(255, 255, 255, 0.1);
         border: 1px solid rgba(255, 255, 255, 0.1); color: #fff; display: flex;

@@ -29,6 +29,12 @@ describe('Academic planning disclosure', () => {
     await component.refreshTree()
     expect(host.querySelector('#pm-planificacion-dropdown').style.display).toBe('block')
   })
+  it('shows an explicit error state and retry instead of a stale loading title', async () => {
+    await component.refreshTree()
+    expect(host.querySelector('#pm-planificacion-card').dataset.planState).toBe('error')
+    expect(host.querySelector('#pm-planificacion-nombre').textContent).toBe('No se pudo cargar la planificación')
+    expect(host.querySelector('[data-retry-plan]')).not.toBeNull()
+  })
   it('does not toggle when the embedded configuration button is used', () => {
     host.querySelector('button').click()
     expect(host.querySelector('#pm-planificacion-dropdown').style.display).toBe('none')

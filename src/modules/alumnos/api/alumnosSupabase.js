@@ -374,6 +374,7 @@ export async function obtenerAlumnosInactivos({ page = 0, pageSize = 1000 } = {}
     .select('*', { count: 'exact' })
     .eq('activo', false)
     .order('nombre_completo', { ascending: true })
+    .order('id', { ascending: true })
     .range(from, to)
 
   if (error) {

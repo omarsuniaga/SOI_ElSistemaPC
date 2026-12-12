@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderAlumnosInactivosView } from '../views/alumnosInactivosView.js'
+import { downloadInactiveStudentsPdf } from '../domain/inactiveStudentsPdf.js'
 import * as alumnosApi from '../api/alumnosApi.js'
 import { AppModal } from '../../../shared/components/AppModal.js'
 import { AppToast } from '../../../shared/components/AppToast.js'
+
+vi.mock('../domain/inactiveStudentsPdf.js', () => ({ downloadInactiveStudentsPdf: vi.fn() }))
 
 vi.mock('../api/alumnosApi.js', () => ({
   obtenerAlumnosInactivos: vi.fn(),
@@ -43,6 +46,20 @@ describe('alumnosInactivosView', () => {
 
     expect(container.textContent).toContain('Alumnos Inactivos')
     expect(container.textContent).toContain('No hay alumnos inactivos')
+    expect(container.querySelector('#btnInactivePdf').disabled).toBe(true)
+  })
+
+  it('exports only matching inactive students across pages', async () => {
+    const student = { id: '2', nombre_completo: 'María Pérez', instrumento_principal: 'Violín' }
+    alumnosApi.obtenerAlumnosInactivos
+      .mockResolvedValueOnce({ alumnos: [{ id: '1', nombre: 'Pedro' }], total: 2 })
+      .mockResolvedValueOnce({ alumnos: [student], total: 2 })
+    await renderAlumnosInactivosView(container)
+    const filter = container.querySelector('#filtroInstrumentoInactivos')
+    filter.value = 'con_instrumento'
+    filter.dispatchEvent(new Event('change'))
+    container.querySelector('#btnInactivePdf').click()
+    await vi.waitFor(() => expect(downloadInactiveStudentsPdf).toHaveBeenCalledWith([student]))
   })
 
   it('renders inactive students with reactivate button', async () => {

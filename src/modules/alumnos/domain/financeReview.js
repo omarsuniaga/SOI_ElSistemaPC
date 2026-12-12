@@ -1,6 +1,6 @@
 export function nameKey(name) {
   return String(name ?? '').normalize('NFC').toLocaleLowerCase('es')
-    .replace(/ñ/g, '\u0001').normalize('NFD').replace(/\p{M}/gu, '').replace(/\u0001/g, 'ñ')
+    .split('ñ').map(part => part.normalize('NFD').replace(/\p{M}/gu, '')).join('ñ')
     .replace(/[^\p{L}]+/gu, ' ').trim()
 }
 

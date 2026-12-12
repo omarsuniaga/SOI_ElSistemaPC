@@ -164,7 +164,7 @@ export async function inactivarAlumno(id) {
 
 export async function reactivarAlumno(id) {
   await delay()
-  return actualizarAlumno(id, { activo: true, is_active: true })
+  return actualizarAlumno(id, { activo: true, is_active: true, withdrawals: [{ status: 'activo', date: new Date().toISOString().slice(0,10) }, ...await withdrawalHistory(id)] })
 }
 
 export async function eliminarAlumno(id) {
@@ -345,4 +345,31 @@ export async function obtenerInscripcionesDetalladasAlumno(alumnoId) {
       i.clase_nombre.startsWith('Flauta') ? 'Flauta' : 'no aplica',
     clase_horarios: [],
   }))
+}
+
+export async function reviewDirectory() {
+  return alumnos.map(a => ({
+    id: a.id, name: a.nombre_completo || a.nombre, active: a.activo ?? a.is_active ?? true,
+    instrument: a.instrumento_principal, reason: a.withdrawals?.[0]?.details?.primary,
+  }))
+}
+
+export async function withdrawalHistory(id) {
+  const a = alumnos.find(row => String(row.id) === String(id))
+  return a.withdrawals || [{ status: 'baja_voluntaria', event: 'demo' }]
+}
+
+export async function saveWithdrawal(id, details, current = null) {
+  const a = alumnos.find(row => String(row.id) === String(id))
+  const revision = new Date().toISOString()
+  const entry = { event: current?.event || revision, revision, status: 'baja_voluntaria', details, author: 'Demo' }
+  await actualizarAlumno(a.id, { activo: false, is_active: false,
+    withdrawals: [entry, ...(a.withdrawals || []).slice(current ? 1 : 0)] })
+}
+
+export async function reasonCatalog() {
+  return JSON.parse(localStorage.getItem('demo.withdrawalReasons') || 'null')
+}
+export async function saveReasonCatalog(catalog) {
+  localStorage.setItem('demo.withdrawalReasons', JSON.stringify(catalog))
 }

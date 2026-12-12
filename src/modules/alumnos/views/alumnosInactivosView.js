@@ -4,6 +4,7 @@ import { renderPageHeader, renderFilterPanel } from '../../../shared/components/
 import { AppModal } from '../../../shared/components/AppModal.js'
 import { AppToast } from '../../../shared/components/AppToast.js'
 import {
+  reviewDirectory,
   obtenerAlumnosInactivos,
   reactivarAlumno,
 } from '../api/alumnosApi.js'
@@ -65,6 +66,12 @@ export async function renderAlumnosInactivosView(container, params = {}) {
     state.alumnos = [...state.alumnosOriginales]
     state.cargando = false
 
+    try {
+      const reasons = new Map((await reviewDirectory()).map(row => [String(row.id), row.reason]))
+      for (const student of state.alumnosOriginales) student.withdrawalReason = reasons.get(String(student.id))
+    } catch {
+      state.reasonsUnavailable = true
+    }
     renderContent(container)
     container.querySelector('#buscarInactivos').value = params.consulta || ''
     attachEvents(container)
@@ -91,6 +98,8 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
   function renderContent(container) {
     const actionsHtml = `
+      <button type="button" class="btn btn-primary btn-sm" id="financeReview">Comparar con Finanzas</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="reasonCatalog">Configurar motivos</button>
       <button type="button" class="btn btn-primary btn-sm d-flex align-items-center gap-1" id="btnInactivePdf" title="Descargar el listado según los filtros actuales">
         <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Descargar PDF
       </button>
@@ -164,7 +173,7 @@ export async function renderAlumnosInactivosView(container, params = {}) {
       const instrumento = a.instrumento || a.instrumento_principal || 'Sin instrumento'
 
       return `
-        <div class="list-group-item list-group-item-action d-flex align-items-center justify-content-between p-3 w-100 border-start-accent border-accent-secondary" data-id="${a.id}">
+        <div class="list-group-item list-group-item-action d-flex flex-column flex-md-row gap-2 align-items-md-center justify-content-between p-3 w-100 border-start-accent border-accent-secondary" data-id="${a.id}">
           <div class="d-flex align-items-center gap-3 flex-grow-1 overflow-hidden" data-action="view" data-id="${a.id}" style="cursor: pointer;">
             <div class="position-relative flex-shrink-0">
               <div class="avatar-compact bg-secondary bg-opacity-10 text-secondary border border-secondary-subtle d-flex align-items-center justify-content-center rounded-circle" style="width: 48px; height: 48px; font-size: 1.2rem; font-weight: 600;">
@@ -180,10 +189,14 @@ export async function renderAlumnosInactivosView(container, params = {}) {
               <small class="text-muted text-truncate">
                 ${escapeHTML(instrumento)} ${a.familiar_nombre ? `• Rep: ${escapeHTML(a.familiar_nombre)}` : ''} ${a.telefono ? `• ${formatPhone(a.telefono)}` : ''}
               </small>
+              <small class="text-truncate">${escapeHTML(a.withdrawalReason || (state.reasonsUnavailable ? 'Motivo no disponible' : 'Motivo sin registrar'))}</small>
             </div>
           </div>
 
           <div class="d-flex align-items-center gap-2 flex-shrink-0">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-action="withdrawal" data-id="${a.id}" aria-label="Motivo de retiro de ${escapeHTML(nombre)}">
+              <i class="bi bi-pencil"></i> Motivo
+            </button>
             <button class="btn btn-sm btn-outline-success d-flex align-items-center gap-1" data-action="reactivate" data-id="${a.id}" title="Reactivar alumno">
               <i class="bi bi-arrow-counterclockwise"></i> <span class="d-none d-sm-inline">Reactivar</span>
             </button>
@@ -198,6 +211,18 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
   function attachEvents(container) {
     const signal = abortController.signal
+    container.querySelector('#financeReview')?.addEventListener('click', async () => {
+      try {
+        const { openFinanceReview } = await import('../components/FinanceReview.js')
+        openFinanceReview()
+      } catch { AppToast.error('No se pudo abrir el comparador.') }
+    }, { signal })
+    container.querySelector('#reasonCatalog')?.addEventListener('click', async () => {
+      try {
+        const { openCatalog } = await import('../components/WithdrawalForm.js')
+        await openCatalog()
+      } catch (error) { AppToast.error(error.message) }
+    }, { signal })
     const pdfButton = container.querySelector('#btnInactivePdf')
     pdfButton?.addEventListener('click', async () => {
       const students = state.alumnos
@@ -258,6 +283,15 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
       if (action === 'view') {
         if (window.router?.navigate) window.router.navigate(`alumnos/${id}`, { id })
+      } else if (action === 'withdrawal') {
+        try {
+          const student = state.alumnosOriginales.find(a => String(a.id) === id)
+          const { openWithdrawal } = await import('../components/WithdrawalForm.js')
+          await openWithdrawal(student, reason => {
+            student.withdrawalReason = reason
+            applyFilters()
+          })
+        } catch (error) { AppToast.error(error.message) }
       } else if (action === 'reactivate') {
         openReactivateModal(id)
       }

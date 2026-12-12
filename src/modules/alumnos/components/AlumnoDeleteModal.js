@@ -1,6 +1,6 @@
 import { AppModal } from '../../../shared/components/AppModal.js'
 import { AppToast } from '../../../shared/components/AppToast.js'
-import { inactivarAlumno, verificarEliminacionAlumno } from '../api/alumnosApi.js'
+import { saveWithdrawal, inactivarAlumno, verificarEliminacionAlumno } from '../api/alumnosApi.js'
 import { escapeHTML } from '../utils/alumnosUtils.js'
 
 export class AlumnoDeleteModal {
@@ -28,6 +28,13 @@ export class AlumnoDeleteModal {
         console.warn('No se pudieron consultar inscripciones previas:', e)
       }
 
+      const { withdrawalForm, readWithdrawal } = await import('./WithdrawalForm.js')
+      let form
+      try {
+        form = await withdrawalForm()
+      } catch {
+        form = '<p>No se pudo cargar el catálogo. Podrás registrar el motivo desde Inactivos.</p>'
+      }
       AppModal.open({
         title: 'Inactivar Alumno',
         saveText: 'Mover a Inactivos',
@@ -62,11 +69,14 @@ export class AlumnoDeleteModal {
                 </div>
               </div>
             ` : ''}
+            ${form}
           </div>
         `,
-        onSave: async () => {
+        onSave: async root => {
           try {
-            await inactivarAlumno(alumnoId)
+            const details = readWithdrawal(root)
+            if (details) await saveWithdrawal(alumnoId, details)
+            else await inactivarAlumno(alumnoId)
             AppToast.success('Alumno movido a la lista de inactivos')
             if (typeof onDeleted === 'function') onDeleted()
             return true // Closes modal

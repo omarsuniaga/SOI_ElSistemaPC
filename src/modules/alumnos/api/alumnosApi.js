@@ -64,3 +64,9 @@ export const getParentescoLabel = (value) => {
   const p = PARENTESCOS.find(x => x.value === value)
   return p ? p.label : value
 }
+
+export const reviewDirectory = () => getApi().reviewDirectory()
+export const withdrawalHistory = id => getApi().withdrawalHistory(id)
+export const saveWithdrawal = (...args) => getApi().saveWithdrawal(...args)
+export const reasonCatalog = () => getApi().reasonCatalog()
+export const saveReasonCatalog = catalog => getApi().saveReasonCatalog(catalog)

@@ -821,3 +821,29 @@ export async function obtenerInscripcionesDetalladasAlumno(alumnoId) {
       turno: (r.dia || r.hora_inicio || r.hora_fin) ? { dia: r.dia, hora_inicio: r.hora_inicio, hora_fin: r.hora_fin } : null,
     }))
 }
+
+async function withdrawalRpc(name, args) {
+  const { data, error } = await supabase.rpc(name, args)
+  if (error) throw Error(error.message)
+  return data
+}
+
+export const reviewDirectory = () => withdrawalRpc('student_review_directory', {})
+export const withdrawalHistory = student => withdrawalRpc('student_withdrawal_history', { student })
+export const saveWithdrawal = (student, details, current = null) =>
+  withdrawalRpc('save_student_withdrawal', {
+    student, details, deactivate: !current,
+    expected_event: current?.event ?? null, expected_revision: current?.revision ?? null,
+  })
+
+const catalogKey = 'student_withdrawal_reasons_v1'
+export async function reasonCatalog() {
+  const { data, error } = await supabase.from('system_config').select('value').eq('key', catalogKey).maybeSingle()
+  if (error) throw Error('No se pudo leer el catálogo.')
+  return data ? JSON.parse(data.value) : null
+}
+
+export async function saveReasonCatalog(catalog) {
+  const { error } = await supabase.from('system_config').upsert({ key: catalogKey, value: JSON.stringify(catalog) })
+  if (error) throw Error('No se pudo guardar el catálogo. Verifica tus permisos.')
+}

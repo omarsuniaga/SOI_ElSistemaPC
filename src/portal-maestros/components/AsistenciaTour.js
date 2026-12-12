@@ -271,7 +271,8 @@ export class AsistenciaTour {
 
   _showStep(index) {
     const step     = this._steps[index]
-    const targetEl = this._container.querySelector(step.target)
+    const targetEl = this._container.querySelector(step.target) ||
+      (step.target === '#btn-guardar' ? document.body.querySelector('#btn-guardar') : null)
 
     // Si el elemento no existe en este paso, saltar al siguiente
     if (!targetEl) { this._nextStep(); return }

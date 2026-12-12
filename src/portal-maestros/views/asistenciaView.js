@@ -1507,9 +1507,6 @@ function _renderVista(container, ctx) {
         margin-bottom: calc(var(--pm-bottom-nav-h, 64px) + 88px + env(safe-area-inset-bottom, 0px));
         padding-bottom: 0 !important;
       }
-      .pm-view-content.active:has(.pm-asist-root) {
-        transform: none !important;
-      }
       .pm-asist-actions-fixed {
         position: static;
         margin-top: 1rem;
@@ -2988,8 +2985,9 @@ function _renderVista(container, ctx) {
     actionsContainer.insertBefore(btnResumenM, btnGuardar)
   }
 
-  container.querySelector('#btn-guardar').onclick = async () => {
-    const btn = container.querySelector('#btn-guardar')
+  const saveFab = container.querySelector('#btn-guardar')
+  saveFab.onclick = async () => {
+    const btn = saveFab
     const setSaveIcon = (icon, label) => {
       btn.innerHTML = '<i class="bi bi-' + icon + '" aria-hidden="true"></i>'
       btn.setAttribute('aria-label', label)
@@ -3669,6 +3667,11 @@ function _renderVista(container, ctx) {
   _cleanups.push(() => _bulkActions.destroy())
   studentList.render()
   _updateProgress()
+
+  // Mount outside the scrollable/animated view: fixed positioning is now
+  // relative to the viewport, not an ancestor's containing block.
+  document.body.appendChild(saveFab)
+  _cleanups.push(() => saveFab.remove())
 
   // === TOUR INTERACTIVO (delegado a AsistenciaTour) ===
   const tour = new AsistenciaTour(container)

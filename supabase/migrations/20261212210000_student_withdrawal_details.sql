@@ -16,11 +16,11 @@ begin
   return (select coalesce(jsonb_agg(jsonb_build_object(
     'id',a.id,'name',a.nombre_completo,'active',a.activo,
     'instrument',a.instrumento_principal,
-    'event',h.id,'reason',d.details->>'primary','revision',d.recorded_at
+    'historical',h.estado='registro_historico','event',h.id,'reason',d.details->>'primary','revision',d.recorded_at
   ) order by a.nombre_completo,a.id),'[]'::jsonb)
   from public.alumnos a
   left join lateral (
-    select id from public.historial_estado_alumno
+    select id,estado from public.historial_estado_alumno
     where alumno_id=a.id order by created_at desc,id desc limit 1
   ) h on a.activo is false
   left join public.student_withdrawal_details d on d.event_id=h.id);
@@ -75,3 +75,48 @@ revoke all on function public.student_review_directory(), public.student_withdra
   public.save_student_withdrawal(uuid,jsonb,boolean,uuid,timestamptz) from public, anon;
 grant execute on function public.student_review_directory(), public.student_withdrawal_history(uuid),
   public.save_student_withdrawal(uuid,jsonb,boolean,uuid,timestamptz) to authenticated;
+
+-- La fecha del evento es la del registro. No es una fecha de retiro ni de ingreso.
+-- Comparación conservadora que también bloquea nombres con apellidos invertidos.
+create function public.historical_name_key(input_name text) returns text
+language sql immutable strict set search_path = '' as $$
+  select string_agg(part, ' ' order by part collate "C")
+  from regexp_split_to_table(translate(lower(normalize(input_name, NFC)),
+    'áéíóúüàèìòùâêîôûäëïöç','aeiouuaeiouaeiouaeioc'), '[^a-zñ]+') as part
+  where part <> ''
+$$;
+revoke all on function public.historical_name_key(text) from public, anon, authenticated;
+
+create function public.register_historical_student(
+  full_name text, evidence text, participation_year integer, instrument text,
+  origin text, verified boolean
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  new_id uuid;
+  clean_name text := trim(regexp_replace(full_name, '[[:space:]]+', ' ', 'g'));
+  name_key text := public.historical_name_key(clean_name);
+begin
+  if not soi_security.has_role(array['admin']) then raise exception 'Acceso restringido'; end if;
+  if verified is not true or origin is null or origin not in ('Finanzas','Archivo institucional')
+    or coalesce(length(trim(evidence)),0) not between 5 and 180
+    or length(clean_name) > 150 or clean_name ~ '[0-9<>@]' or coalesce(position(' ' in name_key),0)=0
+    or length(instrument)>80
+    or participation_year < 1900 or participation_year > extract(year from now() at time zone 'America/Santo_Domingo')
+    then raise exception 'Verifica nombre completo, referencia y participación histórica'; end if;
+
+  -- Serializa solamente el breve tramo de comprobación e inserción con otras altas.
+  lock table public.alumnos in share row exclusive mode;
+  if exists(select from public.alumnos a where public.historical_name_key(a.nombre_completo)=name_key)
+    then raise exception 'Ya existe un nombre equivalente. Revisa el expediente antes de continuar.'; end if;
+  insert into public.alumnos(nombre_completo,activo,estado_academico,fecha_ingreso,nivel_actual,nivel,instrumento_principal)
+    values(clean_name,false,'retirado',null,null,'sin_registro',nullif(trim(instrument),''))
+    returning id into new_id;
+  insert into public.historial_estado_alumno(alumno_id,estado,motivo,registrado_por,fecha)
+    values(new_id,'registro_historico',
+      concat('Registro histórico · ',origin,' · ',trim(evidence),
+        case when participation_year is not null then ' · Participación en ' || participation_year end),
+      auth.uid(),(now() at time zone 'America/Santo_Domingo')::date);
+  return new_id;
+end $$;
+revoke all on function public.register_historical_student(text,text,integer,text,text,boolean) from public, anon;
+grant execute on function public.register_historical_student(text,text,integer,text,text,boolean) to authenticated;

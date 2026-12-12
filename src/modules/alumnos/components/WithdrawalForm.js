@@ -138,7 +138,7 @@ export async function openWithdrawal(student, refresh) {
   const form = await withdrawalForm(current.details || {})
   const events = history.map(e => {
     const d = e.details
-    const label = e.status === 'activo' ? 'Reactivación' : d?.primary || e.legacy || 'Retiro sin motivo registrado'
+    const label = e.status === 'registro_historico' ? [e.legacy, d?.primary].filter(Boolean).join(' · ') : e.status === 'activo' ? 'Reactivación' : d?.primary || e.legacy || 'Retiro sin motivo registrado'
     return `<li>${esc(e.date || 'Sin fecha de registro')} · ${esc(label)}
       <small class="d-block">${esc([...(d?.secondary || []), d?.type, d?.date, d?.source, d?.returning && 'Regreso: ' + d.returning, d?.notes, e.revision, e.author].filter(Boolean).join(' · '))}</small></li>`
   }).join('')

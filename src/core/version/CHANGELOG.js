@@ -22,7 +22,7 @@ export const APP_BUILD_DATE = '2026-12-12'
 export const CHANGELOG = [
   {
     version: '1.11.0', date: '2026-12-12', type: 'feature', title: 'Retiros y comparación con Finanzas',
-    changes: ['Registra motivos de retiro y consulta bajas anteriores.', 'Compara el listado de Finanzas en Excel o PDF con alumnos activos e inactivos sin cambiar sus estados.'],
+    changes: ['Agrega expedientes históricos verificados desde el cruce o de forma manual.', 'Registra motivos de retiro y consulta bajas anteriores.', 'Compara el listado de Finanzas en Excel o PDF con alumnos activos e inactivos sin cambiar sus estados.'],
     author: 'SOI',
   },
   {

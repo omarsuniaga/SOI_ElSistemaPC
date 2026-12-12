@@ -67,8 +67,12 @@ export async function renderAlumnosInactivosView(container, params = {}) {
     state.cargando = false
 
     try {
-      const reasons = new Map((await reviewDirectory()).map(row => [String(row.id), row.reason]))
-      for (const student of state.alumnosOriginales) student.withdrawalReason = reasons.get(String(student.id))
+      const reasons = new Map((await reviewDirectory()).map(row => [String(row.id), row]))
+      for (const student of state.alumnosOriginales) {
+        const info = reasons.get(String(student.id))
+        student.withdrawalReason = info?.reason
+        student.historical = info?.historical
+      }
     } catch {
       state.reasonsUnavailable = true
     }
@@ -98,6 +102,7 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
   function renderContent(container) {
     const actionsHtml = `
+      <button type="button" class="btn btn-outline-primary btn-sm" id="addHistorical">Agregar histórico</button>
       <button type="button" class="btn btn-primary btn-sm" id="financeReview">Comparar con Finanzas</button>
       <button type="button" class="btn btn-outline-secondary btn-sm" id="reasonCatalog">Configurar motivos</button>
       <button type="button" class="btn btn-primary btn-sm d-flex align-items-center gap-1" id="btnInactivePdf" title="Descargar el listado según los filtros actuales">
@@ -184,7 +189,7 @@ export async function renderAlumnosInactivosView(container, params = {}) {
             <div class="d-flex flex-column flex-grow-1 overflow-hidden pe-3">
               <div class="d-flex align-items-center gap-2">
                 <span class="fw-bold text-truncate text-body-secondary" style="font-size: 1.05rem;">${escapeHTML(nombre)}</span>
-                <span class="badge bg-secondary-subtle text-secondary-emphasis border">Inactivo</span>
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border">${a.historical ? 'Histórico' : 'Inactivo'}</span>
               </div>
               <small class="text-muted text-truncate">
                 ${escapeHTML(instrumento)} ${a.familiar_nombre ? `• Rep: ${escapeHTML(a.familiar_nombre)}` : ''} ${a.telefono ? `• ${formatPhone(a.telefono)}` : ''}
@@ -211,10 +216,25 @@ export async function renderAlumnosInactivosView(container, params = {}) {
 
   function attachEvents(container) {
     const signal = abortController.signal
+    function addHistorical(student) {
+      state.alumnosOriginales.push({ id: student.id, nombre: student.name, nombre_completo: student.name,
+        instrumento: student.instrument, activo: false, historical: true })
+      state.alumnosOriginales.sort((a,b) => (a.nombre || a.nombre_completo || '').localeCompare(b.nombre || b.nombre_completo || '', 'es'))
+      state.totalAlumnos = state.alumnosOriginales.length
+      const subtitle = container.querySelector('.page-header-premium p')
+      if (subtitle) subtitle.textContent = state.totalAlumnos + ' alumnos en archivo institucional'
+      applyFilters()
+    }
+    container.querySelector('#addHistorical')?.addEventListener('click', async () => {
+      try {
+        const { openHistoricalStudent } = await import('../components/HistoricalStudent.js')
+        await openHistoricalStudent(addHistorical)
+      } catch (error) { AppToast.error(error.message) }
+    }, { signal })
     container.querySelector('#financeReview')?.addEventListener('click', async () => {
       try {
         const { openFinanceReview } = await import('../components/FinanceReview.js')
-        openFinanceReview()
+        openFinanceReview(addHistorical)
       } catch { AppToast.error('No se pudo abrir el comparador.') }
     }, { signal })
     container.querySelector('#reasonCatalog')?.addEventListener('click', async () => {
@@ -315,7 +335,8 @@ export async function renderAlumnosInactivosView(container, params = {}) {
       `,
       onSave: async () => {
         try {
-          await reactivarAlumno(id)
+          if (alumno.historical) await reactivarAlumno(id, true)
+          else await reactivarAlumno(id)
           AppToast.success('Alumno reactivado correctamente')
           state.alumnosOriginales = state.alumnosOriginales.filter(a => a.id !== id)
           state.totalAlumnos = Math.max(0, (state.totalAlumnos || 1) - 1)

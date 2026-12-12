@@ -346,10 +346,10 @@ export async function inactivarAlumno(id) {
   return normalizeAlumno(data[0])
 }
 
-export async function reactivarAlumno(id) {
+export async function reactivarAlumno(id, historical = false) {
   const { data, error } = await supabase
     .from('alumnos')
-    .update({ activo: true, updated_at: new Date().toISOString() })
+    .update({ activo: true, ...(historical ? { estado_academico: 'activo' } : {}), updated_at: new Date().toISOString() })
     .eq('id', id)
     .select()
 
@@ -847,3 +847,5 @@ export async function saveReasonCatalog(catalog) {
   const { error } = await supabase.from('system_config').upsert({ key: catalogKey, value: JSON.stringify(catalog) })
   if (error) throw Error('No se pudo guardar el catálogo. Verifica tus permisos.')
 }
+
+export const registerHistoricalStudent = entry => withdrawalRpc('register_historical_student', entry)
